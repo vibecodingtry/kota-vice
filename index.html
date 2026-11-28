@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:," />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <title>Kota Vice — Game Mengemudi Neon</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -239,6 +240,11 @@
             <svg id="sndOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M16 9l6 6M22 9l-6 6"/></svg>
             Suara
           </button>
+          <button class="hbtn" id="btnMusic" type="button" aria-label="Musik nyala, ketuk untuk mematikan" aria-pressed="false">
+            <svg id="musOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18.5V6l10-2v11.5"/><circle cx="6.5" cy="18.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></svg>
+            <svg id="musOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M9 18.5V6l10-2v11.5"/><circle cx="6.5" cy="18.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/><path d="M3 3l18 18"/></svg>
+            Musik
+          </button>
         </div>
 
         <div class="stage">
@@ -399,6 +405,211 @@
         o.start(); o.stop(a.currentTime+dur);
       }
 
+      /* ================= background music — synthwave chiptune (original) =================
+         Original 4-bar loop in A minor, composed for this game. No copyrighted melody.
+         Progression: Am – F – C – G · 98 BPM · 16th-note sequencer with lookahead.
+         Layers: neon pad, driving bass, sparkle arp, lead, kick / snare / hat. */
+      var musicMuted = false;
+      var musicPlaying = false;
+      var musicTimer = null;
+      var musicStep = 0;
+      var musicNextTime = 0;
+      var musicBus = null;
+      var noiseBuf = null;
+      var padNodes = [];
+      var MUSIC_BPM = 98;
+      var SPB = 60 / MUSIC_BPM;
+      var STEP_DUR = SPB / 4;
+      var CHORDS = [
+        { root: 110.00, tones: [220.00, 261.63, 329.63] }, /* Am */
+        { root: 87.31,  tones: [174.61, 220.00, 261.63] }, /* F  */
+        { root: 130.81, tones: [261.63, 329.63, 392.00] }, /* C  */
+        { root: 98.00,  tones: [196.00, 246.94, 293.66] }  /* G  */
+      ];
+      /* Lead melody — 64 steps (one note per 8th, null = rest), written for this game */
+      var LEAD = [
+        440.00,null,523.25,null,659.25,null,880.00,null,783.99,null,659.25,null,523.25,null,587.33,null,
+        698.46,null,880.00,null,783.99,null,698.46,null,659.25,null,523.25,null,440.00,null,523.25,null,
+        659.25,null,783.99,null,1046.50,null,783.99,null,880.00,null,783.99,null,659.25,null,587.33,null,
+        587.33,null,783.99,null,987.77,null,783.99,null,880.00,null,987.77,null,1174.66,null,987.77,null
+      ];
+      function ensureMusicBus(a){
+        if (musicBus) return musicBus;
+        try {
+          musicBus = a.createGain();
+          musicBus.gain.value = musicMuted ? 0 : 0.85;
+          var comp = a.createDynamicsCompressor();
+          comp.threshold.value = -20; comp.knee.value = 18; comp.ratio.value = 6;
+          comp.attack.value = 0.004; comp.release.value = 0.18;
+          musicBus.connect(comp); comp.connect(a.destination);
+        } catch(e){ musicBus = null; }
+        return musicBus;
+      }
+      function getNoiseBuf(a){
+        if (noiseBuf) return noiseBuf;
+        try {
+          var len = Math.floor(a.sampleRate * 0.5);
+          noiseBuf = a.createBuffer(1, len, a.sampleRate);
+          var d = noiseBuf.getChannelData(0);
+          for (var i=0;i<len;i++) d[i] = Math.random()*2-1;
+        } catch(e){ noiseBuf = null; }
+        return noiseBuf;
+      }
+      function envGain(a, t, peak, dur){
+        var g = a.createGain();
+        g.gain.setValueAtTime(peak, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        g.connect(musicBus);
+        return g;
+      }
+      function playKick(t){
+        var a = AC; if (!a || !musicBus) return;
+        var o = a.createOscillator(), g = envGain(a, t, 0.16, 0.22);
+        o.type = "sine";
+        o.frequency.setValueAtTime(150, t);
+        o.frequency.exponentialRampToValueAtTime(44, t + 0.18);
+        o.connect(g); o.start(t); o.stop(t + 0.24);
+      }
+      function playHat(t, open){
+        var a = AC; if (!a || !musicBus) return;
+        var buf = getNoiseBuf(a); if (!buf) return;
+        var src = a.createBufferSource(); src.buffer = buf;
+        var f = a.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 7200;
+        var dur = open ? 0.14 : 0.05;
+        var g = envGain(a, t, open ? 0.032 : 0.024, dur);
+        src.connect(f); f.connect(g); src.start(t); src.stop(t + dur + 0.02);
+      }
+      function playSnare(t){
+        var a = AC; if (!a || !musicBus) return;
+        var buf = getNoiseBuf(a); if (!buf) return;
+        var src = a.createBufferSource(); src.buffer = buf;
+        var f = a.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 1800; f.Q.value = 0.8;
+        var g = envGain(a, t, 0.055, 0.14);
+        src.connect(f); f.connect(g); src.start(t); src.stop(t + 0.16);
+        var o = a.createOscillator(), g2 = envGain(a, t, 0.03, 0.09);
+        o.type = "triangle"; o.frequency.value = 192;
+        o.connect(g2); o.start(t); o.stop(t + 0.1);
+      }
+      function playBass(freq, t){
+        var a = AC; if (!a || !musicBus) return;
+        var o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
+        o.type = "sawtooth"; o.frequency.value = freq;
+        f.type = "lowpass"; f.frequency.setValueAtTime(520, t);
+        f.frequency.exponentialRampToValueAtTime(180, t + STEP_DUR*1.8);
+        g.gain.setValueAtTime(0.085, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + STEP_DUR*1.9);
+        o.connect(f); f.connect(g); g.connect(musicBus);
+        o.start(t); o.stop(t + STEP_DUR*2);
+      }
+      function playArp(freq, t){
+        var a = AC; if (!a || !musicBus) return;
+        var o = a.createOscillator(), g = a.createGain();
+        o.type = "triangle"; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.026, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + STEP_DUR*0.95);
+        o.connect(g); g.connect(musicBus);
+        o.start(t); o.stop(t + STEP_DUR);
+      }
+      function playLead(freq, t){
+        var a = AC; if (!a || !musicBus) return;
+        var o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
+        o.type = "sawtooth"; o.frequency.value = freq;
+        f.type = "lowpass"; f.frequency.value = 1900; f.Q.value = 0.7;
+        var dur = STEP_DUR * 1.9;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.034, t + 0.015);
+        g.gain.setValueAtTime(0.034, t + dur*0.55);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(f); f.connect(g); g.connect(musicBus);
+        o.start(t); o.stop(t + dur + 0.02);
+      }
+      function playPad(chord, t, dur){
+        var a = AC; if (!a || !musicBus) return;
+        chord.tones.forEach(function(freq){
+          [-7, 7].forEach(function(det){
+            var o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain();
+            o.type = "sawtooth"; o.frequency.value = freq; o.detune.value = det;
+            f.type = "lowpass"; f.frequency.value = 700; f.Q.value = 0.5;
+            g.gain.setValueAtTime(0, t);
+            g.gain.linearRampToValueAtTime(0.02, t + 0.4);
+            g.gain.setValueAtTime(0.02, Math.max(t + 0.4, t + dur - 0.4));
+            g.gain.linearRampToValueAtTime(0, t + dur);
+            o.connect(f); f.connect(g); g.connect(musicBus);
+            o.start(t); o.stop(t + dur + 0.05);
+            o.onended = function(){
+              var idx = padNodes.indexOf(o); if (idx >= 0) padNodes.splice(idx, 1);
+            };
+            padNodes.push(o);
+          });
+        });
+      }
+      function stopPadsSoon(){
+        var nodes = padNodes.slice();
+        setTimeout(function(){
+          nodes.forEach(function(o){ try { o.stop(); } catch(e){} });
+        }, 180);
+      }
+      function scheduleStep(step, t){
+        var bar = Math.floor(step / 16) % 4;
+        var s = step % 16;
+        var chord = CHORDS[bar];
+        if (s === 0) playPad(chord, t, SPB * 4);
+        if (s % 4 === 0) playKick(t);
+        if (s === 4 || s === 12) playSnare(t);
+        if (s % 2 === 0) playHat(t, s === 14);
+        if (s % 2 === 0) playBass(s === 14 ? chord.root * 2 : chord.root, t);
+        var arpSeq = [0, 1, 2, 1];
+        var arpFreq = chord.tones[arpSeq[step % 4]] * 2;
+        if (Math.floor(step / 4) % 2 === 1) arpFreq = chord.tones[(arpSeq[step % 4] + 1) % 3] * 2;
+        playArp(arpFreq, t);
+        var lf = LEAD[step % 64];
+        if (lf) playLead(lf, t);
+      }
+      function musicTick(){
+        var a = AC; if (!a || !musicBus || !musicPlaying) return;
+        while (musicNextTime < a.currentTime + 0.14){
+          scheduleStep(musicStep, musicNextTime);
+          musicNextTime += STEP_DUR;
+          musicStep = (musicStep + 1) % 64;
+        }
+      }
+      function musicStart(){
+        var a = ac(); if (!a) return;
+        ensureMusicBus(a); if (!musicBus) return;
+        try { musicBus.gain.setTargetAtTime(musicMuted ? 0 : 0.85, a.currentTime, 0.03); } catch(e){}
+        musicPlaying = true;
+        musicStep = 0;
+        musicNextTime = a.currentTime + 0.08;
+        if (musicTimer) clearInterval(musicTimer);
+        musicTimer = setInterval(musicTick, 27);
+        musicTick();
+      }
+      function musicPause(){
+        if (!musicPlaying && !musicTimer) return;
+        musicPlaying = false;
+        if (musicTimer){ clearInterval(musicTimer); musicTimer = null; }
+        if (musicBus && AC){ try { musicBus.gain.setTargetAtTime(0, AC.currentTime, 0.02); } catch(e){} }
+        stopPadsSoon();
+      }
+      function musicResume(){
+        var a = ac(); if (!a) return;
+        ensureMusicBus(a); if (!musicBus) return;
+        try { musicBus.gain.setTargetAtTime(musicMuted ? 0 : 0.85, a.currentTime, 0.03); } catch(e){}
+        if (musicPlaying) return;
+        musicPlaying = true;
+        musicNextTime = a.currentTime + 0.08;
+        if (musicTimer) clearInterval(musicTimer);
+        musicTimer = setInterval(musicTick, 27);
+        musicTick();
+      }
+      function musicStop(){
+        musicPlaying = false;
+        if (musicTimer){ clearInterval(musicTimer); musicTimer = null; }
+        if (musicBus && AC){ try { musicBus.gain.setTargetAtTime(0, AC.currentTime, 0.02); } catch(e){} }
+        stopPadsSoon();
+        musicStep = 0;
+      }
+
       /* ================= helpers ================= */
       function rand(a,b){ return a + Math.random()*(b-a); }
       function dist(x1,y1,x2,y2){ var dx=x2-x1, dy=y2-y1; return Math.sqrt(dx*dx+dy*dy); }
@@ -497,12 +708,14 @@
       function startGame(){
         ac(); resetGame(); S.mode = "play"; show(null);
         beep(520,0.09,"square",0.05); setTimeout(function(){ beep(780,0.12,"square",0.05); }, 90);
+        musicStart();
       }
-      function pauseGame(){ if (S.mode!=="play") return; S.mode="pause"; show(ovPause); }
-      function resumeGame(){ if (S.mode!=="pause") return; S.mode="play"; show(null); }
+      function pauseGame(){ if (S.mode!=="play") return; S.mode="pause"; show(ovPause); musicPause(); }
+      function resumeGame(){ if (S.mode!=="pause") return; S.mode="play"; show(null); musicResume(); }
       function gameOver(reason){
         if (S.mode === "over") return;
         S.mode = "over"; S.overReason = reason;
+        musicStop();
         var isBest = S.score > best;
         if (isBest){ best = S.score; try { localStorage.setItem("vice-best", String(best)); } catch(e){} }
         el("statBest").textContent = fmt(best);
@@ -856,6 +1069,17 @@
         el("sndOn").style.display = soundOn ? "" : "none";
         el("sndOff").style.display = soundOn ? "none" : "";
         if (soundOn) beep(880, 0.08, "square", 0.05);
+      });
+      el("btnMusic").addEventListener("click", function(){
+        musicMuted = !musicMuted;
+        el("musOn").style.display = musicMuted ? "none" : "";
+        el("musOff").style.display = musicMuted ? "" : "none";
+        this.setAttribute("aria-pressed", musicMuted ? "true" : "false");
+        this.setAttribute("aria-label", musicMuted ? "Musik mati, ketuk untuk menyalakan" : "Musik nyala, ketuk untuk mematikan");
+        if (musicBus && AC){
+          try { musicBus.gain.setTargetAtTime(musicMuted ? 0 : 0.85, AC.currentTime, 0.02); } catch(e){}
+        }
+        if (!musicMuted && S.mode === "play" && !musicPlaying) musicResume();
       });
 
       /* ================= init ================= */
